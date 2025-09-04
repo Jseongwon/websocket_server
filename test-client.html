@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebSocket 테스트 클라이언트</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .container { max-width: 800px; margin: 0 auto; }
+        .section { margin: 20px 0; padding: 15px; border: 1px solid #ddd; border-radius: 5px; }
+        .log { background: #f5f5f5; padding: 10px; height: 300px; overflow-y: auto; font-family: monospace; font-size: 12px; }
+        input, button, select { margin: 5px; padding: 8px; }
+        button { background: #007bff; color: white; border: none; border-radius: 3px; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        .status { padding: 5px; margin: 5px 0; border-radius: 3px; }
+        .connected { background: #d4edda; color: #155724; }
+        .disconnected { background: #f8d7da; color: #721c24; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>WebSocket 테스트 클라이언트</h1>
+        
+        <div class="section">
+            <h3>연결 설정</h3>
+            <label>서버 URL:</label>
+            <select id="serverSelect">
+                <option value="ws://localhost:8080/ws">로드밸런서 (nginx)</option>
+                <option value="ws://localhost:8081/ws">서버 1</option>
+                <option value="ws://localhost:8082/ws">서버 2</option>
+                <option value="ws://localhost:8083/ws">서버 3</option>
+            </select>
+            <br>
+            <label>사용자 ID:</label>
+            <input type="text" id="userId" value="user1" placeholder="user1">
+            <label>채널:</label>
+            <input type="text" id="channel" value="room1" placeholder="room1">
+            <br>
+            <button id="connectBtn">연결</button>
+            <button id="disconnectBtn" disabled>연결 해제</button>
+            <div id="status" class="status disconnected">연결 안됨</div>
+        </div>
+
+        <div class="section">
+            <h3>메시지 전송</h3>
+            <label>메시지 타입:</label>
+            <select id="messageType">
+                <option value="all">전체</option>
+                <option value="user">특정 사용자</option>
+                <option value="channel">특정 채널</option>
+            </select>
+            <br>
+            <label>대상 사용자 ID:</label>
+            <input type="text" id="targetUserId" value="user2" placeholder="user2">
+            <label>대상 채널:</label>
+            <input type="text" id="targetChannel" value="room1" placeholder="room1">
+            <br>
+            <label>메시지 내용:</label>
+            <input type="text" id="messageText" value="Hello World!" placeholder="메시지를 입력하세요">
+            <br>
+            <button id="sendBtn" disabled>메시지 전송</button>
+        </div>
+
+        <div class="section">
+            <h3>연결된 사용자 목록</h3>
+            <button id="refreshUsersBtn">사용자 목록 새로고침</button>
+            <div id="usersList"></div>
+        </div>
+
+        <div class="section">
+            <h3>로그</h3>
+            <button id="clearLogBtn">로그 지우기</button>
+            <div id="log" class="log"></div>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let userId = '';
+        let channel = '';
+
+        const elements = {
+            serverSelect: document.getElementById('serverSelect'),
+            userId: document.getElementById('userId'),
+            channel: document.getElementById('channel'),
+            connectBtn: document.getElementById('connectBtn'),
+            disconnectBtn: document.getElementById('disconnectBtn'),
+            status: document.getElementById('status'),
+            messageType: document.getElementById('messageType'),
+            targetUserId: document.getElementById('targetUserId'),
+            targetChannel: document.getElementById('targetChannel'),
+            messageText: document.getElementById('messageText'),
+            sendBtn: document.getElementById('sendBtn'),
+            refreshUsersBtn: document.getElementById('refreshUsersBtn'),
+            usersList: document.getElementById('usersList'),
+            log: document.getElementById('log'),
+            clearLogBtn: document.getElementById('clearLogBtn')
+        };
+
+        function log(message) {
+            const timestamp = new Date().toLocaleTimeString();
+            elements.log.innerHTML += `[${timestamp}] ${message}\n`;
+            elements.log.scrollTop = elements.log.scrollHeight;
+        }
+
+        function updateStatus(connected) {
+            if (connected) {
+                elements.status.textContent = `연결됨 (${userId}@${channel})`;
+                elements.status.className = 'status connected';
+                elements.connectBtn.disabled = true;
+                elements.disconnectBtn.disabled = false;
+                elements.sendBtn.disabled = false;
+            } else {
+                elements.status.textContent = '연결 안됨';
+                elements.status.className = 'status disconnected';
+                elements.connectBtn.disabled = false;
+                elements.disconnectBtn.disabled = true;
+                elements.sendBtn.disabled = true;
+            }
+        }
+
+        function connect() {
+            if (ws) return;
+
+            userId = elements.userId.value.trim();
+            channel = elements.channel.value.trim();
+            
+            if (!userId) {
+                alert('사용자 ID를 입력하세요');
+                return;
+            }
+
+            const serverUrl = elements.serverSelect.value;
+            const wsUrl = `${serverUrl}?user_id=${userId}&channel=${channel}`;
+            
+            log(`연결 시도: ${wsUrl}`);
+            
+            ws = new WebSocket(wsUrl);
+            
+            ws.onopen = function() {
+                log('WebSocket 연결됨');
+                updateStatus(true);
+            };
+            
+            ws.onmessage = function(event) {
+                log(`메시지 수신: ${event.data}`);
+            };
+            
+            ws.onclose = function() {
+                log('WebSocket 연결 해제됨');
+                ws = null;
+                updateStatus(false);
+            };
+            
+            ws.onerror = function(error) {
+                log(`WebSocket 오류: ${error}`);
+            };
+        }
+
+        function disconnect() {
+            if (ws) {
+                ws.close();
+            }
+        }
+
+        function sendMessage() {
+            if (!ws) return;
+
+            const messageType = elements.messageType.value;
+            const messageText = elements.messageText.value.trim();
+            
+            if (!messageText) {
+                alert('메시지를 입력하세요');
+                return;
+            }
+
+            const message = {
+                type: messageType,
+                message: { text: messageText }
+            };
+
+            if (messageType === 'user') {
+                message.user_id = elements.targetUserId.value.trim();
+            } else if (messageType === 'channel') {
+                message.channel = elements.targetChannel.value.trim();
+            }
+
+            // HTTP POST로 메시지 전송
+            const serverUrl = elements.serverSelect.value.replace('ws://', 'http://').replace('/ws', '');
+            
+            fetch(`${serverUrl}/send`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(message)
+            })
+            .then(response => response.json())
+            .then(data => {
+                log(`메시지 전송됨: ${JSON.stringify(message)}`);
+                log(`응답: ${JSON.stringify(data)}`);
+            })
+            .catch(error => {
+                log(`메시지 전송 오류: ${error}`);
+            });
+        }
+
+        function refreshUsers() {
+            const serverUrl = elements.serverSelect.value.replace('ws://', 'http://').replace('/ws', '');
+            
+            fetch(`${serverUrl}/health`)
+            .then(response => response.json())
+            .then(data => {
+                elements.usersList.innerHTML = `<p>서버 상태: ${JSON.stringify(data)}</p>`;
+                log(`서버 상태 조회: ${JSON.stringify(data)}`);
+            })
+            .catch(error => {
+                log(`서버 상태 조회 오류: ${error}`);
+            });
+        }
+
+        // 이벤트 리스너
+        elements.connectBtn.addEventListener('click', connect);
+        elements.disconnectBtn.addEventListener('click', disconnect);
+        elements.sendBtn.addEventListener('click', sendMessage);
+        elements.refreshUsersBtn.addEventListener('click', refreshUsers);
+        elements.clearLogBtn.addEventListener('click', () => {
+            elements.log.innerHTML = '';
+        });
+
+        // Enter 키로 메시지 전송
+        elements.messageText.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+
+        log('테스트 클라이언트 준비됨');
+    </script>
+</body>
+</html>
